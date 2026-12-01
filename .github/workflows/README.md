@@ -10,7 +10,7 @@ A rede, o EKS, o API Gateway (rota `/billing` e a rota pública do webhook do Me
 
 ```
 .github/workflows/
-  _build-test.yml   (workflow_call)      - restore, build e testes da solution .slnx
+  _build-test.yml   (workflow_call)      - restore, build e testes (com cobertura) da solution .slnx e análise no SonarQube Cloud
   _build-push.yml   (workflow_call)      - docker compose build + push da imagem do Billing no ECR
   _terraform.yml    (workflow_call)      - validate/plan/apply/destroy do DB/infra
   _k8s-apply.yml    (workflow_call)      - kustomize offline (validate) ou kubectl apply -k no EKS (apply)
@@ -29,6 +29,7 @@ A rede, o EKS, o API Gateway (rota `/billing` e a rota pública do webhook do Me
 ### `_build-test.yml`
 - `dotnet restore`, `dotnet build -c Release` e `dotnet test -c Release` em `server/TechChallenge.Oficina.Billing.slnx`, com .NET 10.
 - Os testes usam banco em memória e mocks (SQS, Resend e DynamoDB), e o SDK do Mercado Pago roda contra um `HttpMessageHandler` falso: não precisam de AWS, banco, Docker nem conta no Mercado Pago.
+- **Cobertura e SonarQube Cloud:** o `dotnet test` sempre coleta a cobertura (coverlet, formato OpenCover) em `TestResults/`. Com o secret `SONAR_TOKEN`, o build e os testes rodam entre o `begin` e o `end` do SonarScanner for .NET, e a análise e a cobertura vão para o projeto [`GuiToniello_tech-challenge-fase-4-BILLING-soat16-rm374658`](https://sonarcloud.io/project/overview?id=GuiToniello_tech-challenge-fase-4-BILLING-soat16-rm374658) (organização `guitoniello`), sem os projetos de teste e as `Migrations`. Sem o secret (ou em PR de fork), os passos do Sonar são pulados. O job não espera o quality gate, e os passos do Sonar têm `continue-on-error`: uma falha no Sonar não reprova o `build-test`. A *Automatic Analysis* do projeto no SonarQube Cloud precisa estar desligada.
 
 ### `_build-push.yml`
 - Recebe o input `image-tag`; o Bootstrap e o Deploy passam sempre `latest`, a tag dos manifests.
@@ -113,6 +114,7 @@ Configure em **Settings → Secrets and variables → Actions**, no nível do re
 | `RDS_PASSWORD` | Secret | Senha master do RDS do Billing: `_terraform.yml` (`TF_VAR_rds_password`) e `_k8s-apply.yml` (connection string). Use de 8 a 128 caracteres ASCII imprimíveis, sem `/`, `'`, `"`, `@`, espaço e `;` |
 | `MERCADOPAGO_ACCESS_TOKEN` | Secret (opcional) | `_k8s-apply.yml` → `MercadoPagoSettings__AccessToken`. Vazio, o Billing roda no modo simulado. Para testar sem dinheiro real, use o Access Token das credenciais de teste (`APP_USR-...`) |
 | `RESEND_API_KEY` | Secret (opcional) | `_k8s-apply.yml` → `ResendSettings__ApiKey`. Vazio, o envio do orçamento por e-mail responde 400 |
+| `SONAR_TOKEN` | Secret (opcional) | `_build-test.yml`: análise no SonarQube Cloud (organização `guitoniello`). Vazio, o build e os testes rodam sem a análise |
 | `AWS_REGION` | Variable | Todos (`us-east-1`) |
 | `ECR_REGISTRY` | Variable | `_build-push.yml` (`903936907231.dkr.ecr.us-east-1.amazonaws.com`) |
 | `EKS_CLUSTER_NAME` | Variable | `_k8s-apply.yml` e `destroy.yml` (`techchallenge-oficina-eks`) |
@@ -130,4 +132,4 @@ Não há secret para o SQS, o DynamoDB nem o Datadog: a chave do usuário IAM do
 - `validate-db / terraform`
 - `validate-k8s / kubectl`
 
-Os callers passam os secrets aos workflows reutilizáveis com `secrets: inherit` (o `_build-test.yml` não usa secrets), e todos os workflows declaram `permissions: contents: read`.
+Os callers passam os secrets aos workflows reutilizáveis com `secrets: inherit` (o `_build-test.yml` usa só o `SONAR_TOKEN`), e todos os workflows declaram `permissions: contents: read`.

@@ -275,6 +275,8 @@ dotnet test ./server/TechChallenge.Oficina.Billing.slnx
 
 Os testes (395) ficam em `server/Tests/`, um projeto por projeto da solução: Entities, UseCases, Controllers, Adapters, DB, Email, Messaging, NoSql, Pagamentos, API e Integration. Eles usam banco em memória e mocks (inclusive do SQS, do Resend e do SDK do DynamoDB). O SDK do Mercado Pago roda contra um `HttpMessageHandler` falso, e os testes de integração usam o gateway simulado e um histórico de pagamentos em memória: não precisam de Postgres, ElasticMQ, DynamoDB, Docker nem conta no Mercado Pago.
 
+A cobertura e a análise de qualidade ficam no [SonarQube Cloud](https://sonarcloud.io/project/overview?id=GuiToniello_tech-challenge-fase-4-BILLING-soat16-rm374658), atualizadas pelo `build-test` em cada PR e push na `main`.
+
 ### 4.6 Problemas comuns
 
 1. **Erro 401:** confira o token. Ele vem do mesmo Auth0 da Management (seção 2.5).
