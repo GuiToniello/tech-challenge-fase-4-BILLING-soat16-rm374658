@@ -393,7 +393,7 @@ Feita uma vez, à mão (detalhes no [README das pipelines](./.github/workflows/R
 
 ## 8. Testes E2E (Postman)
 
-Use a collection `e2e/TechChallenge.Oficina.Billing.API.postman_collection.json`:
+Use a collection `e2e/TechChallenge.Oficina.Billing.API.postman_collection.json`. Antes de rodar, preencha as variáveis `auth0_username` e `auth0_password` (o usuário de teste do Auth0) no Postman, como *current value*: elas ficam vazias de propósito, para a senha não ser versionada. A collection tem estas pastas:
 - **00 - Setup:** pega o token do Auth0, cadastra o cliente do token na Management, gera o JWT com `cpf` pela Lambda (só na AWS), cria os cadastros base na Management (cliente, veículo, insumo e serviço) e abre duas OS no OS Service, uma para aprovar e outra para recusar. Rode antes das outras pastas.
 - **Orcamentos:** gerar, consultar, gerar de novo, enviar por e-mail (204, ou 400 sem o Resend), aprovar (com o link de pagamento), aprovar de novo (mesma cobrança), recusar a segunda OS e os casos de erro (400 e 404).
 - **Pagamentos:** consultar a cobrança, verificar (aprovada no modo simulado), verificar de novo, consultar o histórico no DynamoDB (`CobrancaCriada` e, no modo simulado, `PagamentoAprovado`, em ordem cronológica), conferir o orçamento `Aprovado` e a OS `EmExecucao` no OS Service, os 404 de OS sem cobrança, o webhook sem token (200, inclusive com id falso) e a verificação sem token (401).
