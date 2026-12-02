@@ -1,0 +1,6 @@
+root = true
+
+[*.cs]
+# CA1873 pede if (logger.IsEnabled(...)) antes de log com argumentos, para nao alocar os argumentos com o nivel desligado.
+# Os logs de Information do Billing sao os eventos de negocio que o Datadog consome e ficam sempre ligados: o if nao evitaria nada.
+dotnet_diagnostic.CA1873.severity = none

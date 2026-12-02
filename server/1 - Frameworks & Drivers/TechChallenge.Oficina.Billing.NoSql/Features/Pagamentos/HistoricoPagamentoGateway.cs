@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Amazon.DynamoDBv2.Model;
 using Microsoft.Extensions.Logging;
@@ -63,6 +64,8 @@ internal sealed class HistoricoPagamentoGateway : IHistoricoPagamentoGateway
         }
     }
 
+    [SuppressMessage("Major Code Smell", "S2139:Exceptions should be either logged or rethrown but not both",
+        Justification = "O log e o evento integracao.falha (contrato com o Datadog), com a integracao e a operacao; o relancamento deixa o chamador decidir o tratamento.")]
     public async Task<IReadOnlyCollection<EventoHistoricoPagamento>> ListarAsync(Guid ordemServicoId, CancellationToken cancellationToken = default)
     {
         try

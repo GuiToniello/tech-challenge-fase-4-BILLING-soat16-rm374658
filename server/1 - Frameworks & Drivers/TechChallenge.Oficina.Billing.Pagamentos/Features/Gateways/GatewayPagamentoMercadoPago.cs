@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using MercadoPago.Error;
 using Microsoft.Extensions.Logging;
@@ -49,6 +50,8 @@ internal sealed class GatewayPagamentoMercadoPago : IGatewayPagamento
         }
     }
 
+    [SuppressMessage("Major Code Smell", "S2139:Exceptions should be either logged or rethrown but not both",
+        Justification = "O log e o evento integracao.falha (contrato com o Datadog), com a integracao e a operacao; o relancamento deixa o chamador decidir o tratamento.")]
     public async Task<SituacaoPagamentoExterno?> ConsultarPorIdAsync(string pagamentoExternoId, CancellationToken cancellationToken = default)
     {
         // Os ids de pagamento do Mercado Pago sao numericos: outro formato nao e um pagamento conhecido

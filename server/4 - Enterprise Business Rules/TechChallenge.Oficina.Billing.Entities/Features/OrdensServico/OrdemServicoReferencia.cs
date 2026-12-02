@@ -96,7 +96,7 @@ public sealed class OrdemServicoReferencia
             throw new DomainException("O valor total da ordem de servico nao pode ser negativo.");
         }
 
-        var email = string.IsNullOrWhiteSpace(clienteEmail) ? null : clienteEmail!.Trim();
+        var email = string.IsNullOrWhiteSpace(clienteEmail) ? null : clienteEmail.Trim();
 
         if (email is not null && email.Length > TamanhoMaximoEmail)
         {

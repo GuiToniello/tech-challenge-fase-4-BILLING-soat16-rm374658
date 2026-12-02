@@ -109,7 +109,7 @@ public sealed class Pagamento
             return null;
         }
 
-        var identificador = pagamentoExternoId!.Trim();
+        var identificador = pagamentoExternoId.Trim();
 
         if (identificador.Length > TamanhoMaximoIdentificador)
         {

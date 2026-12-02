@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using TechChallenge.Oficina.Billing.Entities.Features.Pagamentos.Enums;
 using TechChallenge.Oficina.Billing.UseCases.Features.OrdensServico.Logging;
@@ -11,6 +12,8 @@ public sealed class GatewayPagamentoSimulado : IGatewayPagamento
 {
     public const string PrefixoPreferencia = "SIM-";
     public const string PrefixoPagamento = "SIM-PAY-";
+    [SuppressMessage("Minor Code Smell", "S1075:URIs should not be hardcoded",
+        Justification = "Link ficticio do modo simulado (dominio .local, que nao resolve): nao e endereco de integracao para configurar.")]
     public const string UrlCheckout = "https://simulado.mercadopago.local/checkout/";
 
     private readonly ILogger<GatewayPagamentoSimulado> _logger;

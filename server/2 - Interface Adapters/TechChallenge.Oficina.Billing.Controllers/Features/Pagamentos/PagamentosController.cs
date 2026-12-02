@@ -85,17 +85,7 @@ namespace TechChallenge.Oficina.Billing.Controllers.Features.Pagamentos
             }
             catch (Exception exception) when (exception is DomainException or KeyNotFoundException)
             {
-                var tipoFalha = exception is KeyNotFoundException
-                    ? OrdemServicoLogEventos.TiposFalha.NaoEncontrado
-                    : OrdemServicoLogEventos.TiposFalha.RegraNegocio;
-
-                _logger.LogWarning(
-                    OrdemServicoLogEventos.OsFalha,
-                    "Falha na etapa {Etapa} do pagamento externo {PagamentoExternoId} ({TipoFalha}): {Motivo}",
-                    OrdemServicoLogEventos.Etapas.PagamentoNotificacao,
-                    recursoId,
-                    tipoFalha,
-                    exception.Message);
+                RegistrarFalhaNotificacao(recursoId, exception);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
@@ -110,20 +100,35 @@ namespace TechChallenge.Oficina.Billing.Controllers.Features.Pagamentos
             return _pagamentosAdapter.Recebido();
         }
 
+        // Rejeicao de regra de negocio nao e erro de aplicacao: os dois registros levam so o motivo, sem stack trace
         private void RegistrarFalha(string etapa, Guid ordemServicoId, Exception exception)
         {
-            var tipoFalha = exception is KeyNotFoundException
-                ? OrdemServicoLogEventos.TiposFalha.NaoEncontrado
-                : OrdemServicoLogEventos.TiposFalha.RegraNegocio;
-
-            // Rejeicao de regra de negocio nao e erro de aplicacao: registra so o motivo, sem stack trace
             _logger.LogWarning(
                 OrdemServicoLogEventos.OsFalha,
                 "Falha na etapa {Etapa} da ordem de servico {OrdemServicoId} ({TipoFalha}): {Motivo}",
                 etapa,
                 ordemServicoId,
-                tipoFalha,
+                ObterTipoFalha(exception),
                 exception.Message);
+        }
+
+        // A notificacao do provedor so traz o id do pagamento externo: a falha e registrada por ele, nao pela ordem de servico
+        private void RegistrarFalhaNotificacao(string pagamentoExternoId, Exception exception)
+        {
+            _logger.LogWarning(
+                OrdemServicoLogEventos.OsFalha,
+                "Falha na etapa {Etapa} do pagamento externo {PagamentoExternoId} ({TipoFalha}): {Motivo}",
+                OrdemServicoLogEventos.Etapas.PagamentoNotificacao,
+                pagamentoExternoId,
+                ObterTipoFalha(exception),
+                exception.Message);
+        }
+
+        private static string ObterTipoFalha(Exception exception)
+        {
+            return exception is KeyNotFoundException
+                ? OrdemServicoLogEventos.TiposFalha.NaoEncontrado
+                : OrdemServicoLogEventos.TiposFalha.RegraNegocio;
         }
     }
 }

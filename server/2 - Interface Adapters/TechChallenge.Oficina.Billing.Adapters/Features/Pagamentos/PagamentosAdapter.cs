@@ -32,7 +32,7 @@ namespace TechChallenge.Oficina.Billing.Adapters.Features.Pagamentos
             return TypedResults.Ok();
         }
 
-        public object CriaErro(Exception ex)
+        private static object CriaErro(Exception ex)
         {
             if (ex is DomainException)
             {
