@@ -51,15 +51,11 @@ jobs:
         if: inputs.command == 'apply'
         env:
           EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-          RDS_INSTANCE_IDENTIFIER: ${{ vars.RDS_INSTANCE_IDENTIFIER }}
-          RDS_DATABASE: ${{ vars.RDS_DATABASE }}
-          RDS_USERNAME: ${{ vars.RDS_USERNAME }}
-          RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
           MERCADOPAGO_ACCESS_TOKEN: ${{ secrets.MERCADOPAGO_ACCESS_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: |
           missing=0
-          for name in EKS_CLUSTER_NAME RDS_INSTANCE_IDENTIFIER RDS_DATABASE RDS_USERNAME RDS_PASSWORD; do
+          for name in EKS_CLUSTER_NAME; do
             if [ -z "${!name}" ]; then
               echo "::error::$name não configurado (Settings → Secrets and variables → Actions)."
               missing=1
@@ -85,20 +81,6 @@ jobs:
         if: inputs.command == 'apply'
         run: aws eks update-kubeconfig --name ${{ vars.EKS_CLUSTER_NAME }} --region ${{ vars.AWS_REGION }}
 
-      # O RDS (DB/infra deste repo) é descoberto pelo identifier fixo
-      - name: Descobrir endpoint do RDS
-        if: inputs.command == 'apply'
-        id: rds
-        env:
-          RDS_INSTANCE_IDENTIFIER: ${{ vars.RDS_INSTANCE_IDENTIFIER }}
-        run: |
-          endpoint=$(aws rds describe-db-instances --db-instance-identifier "$RDS_INSTANCE_IDENTIFIER" --query 'DBInstances[0].Endpoint.Address' --output text 2>/dev/null || true)
-          if [ -z "$endpoint" ] || [ "$endpoint" = "None" ]; then
-            echo "::error::O RDS $RDS_INSTANCE_IDENTIFIER não existe ou ainda não tem endpoint. Rode o Bootstrap deste repo (cria o RDS em DB/infra) e aguarde a instância ficar disponível."
-            exit 1
-          fi
-          echo "endpoint=$endpoint" >> "$GITHUB_OUTPUT"
-
       # O API Gateway (com a rota pública do webhook do Mercado Pago) é criado pelo Bootstrap do repo MANAGEMENT
       # e o endpoint muda a cada recriação: é descoberto pelo nome da API, como nos synthetics do Datadog
       - name: Descobrir endpoint do API Gateway
@@ -115,22 +97,36 @@ jobs:
           endpoint=$(aws apigatewayv2 get-apis --query "Items[?Name=='$API_GATEWAY_NAME'] | [0].ApiEndpoint" --output text)
           echo "endpoint=$endpoint" >> "$GITHUB_OUTPUT"
 
-      # Valores passados por env (não interpolados no script), para caracteres como $ e ` na senha não serem interpretados.
+      # Banco deste serviço na instância RDS única do repo MANAGEMENT (ADR-030): a connection string do
+      # usuário billing, dono só do banco oficina_billing, vem do SSM. A senha e o valor são mascarados
+      # antes de ir para o .env, para nunca aparecerem no log. Este passo cria o arquivo; os próximos só acrescentam
+      - name: Gerar kubernetes/k8s/.env com o banco do serviço (SSM)
+        if: inputs.command == 'apply'
+        run: |
+          param="/techchallenge-oficina/rds/billing/connection-string"
+          cs=$(aws ssm get-parameter --name "$param" --with-decryption --query Parameter.Value --output text 2>/dev/null || true)
+          if [ -z "$cs" ] || [ "$cs" = "None" ]; then
+            echo "::error::Parâmetro $param não encontrado no SSM. Rode antes o Bootstrap do repo MANAGEMENT (cria a instância RDS, o banco e o usuário deste serviço)."
+            exit 1
+          fi
+          senha=${cs##*Password=}
+          senha=${senha%%;*}
+          echo "::add-mask::$senha"
+          echo "::add-mask::$cs"
+          printf 'DatabaseSettings__ConnectionString=%s\n' "$cs" > kubernetes/k8s/.env
+
+      # Valores passados por env (não interpolados no script), para caracteres como $ e ` nos tokens não serem interpretados.
       # Sem MERCADOPAGO_ACCESS_TOKEN (secret opcional), o Billing roda no modo simulado do Mercado Pago.
-      # A URL de notificação é a rota pública POST /billing/api/pagamentos/notificacoes do API Gateway
-      - name: Gerar kubernetes/k8s/.env (secretGenerator do Kustomize)
+      # A URL de notificação é a rota pública POST /billing/api/pagamentos/notificacoes do API Gateway.
+      # Só acrescenta (Add-Content) ao .env criado no passo anterior
+      - name: Adicionar o Mercado Pago e o Resend ao kubernetes/k8s/.env
         if: inputs.command == 'apply'
         shell: pwsh
         env:
-          RDS_ENDPOINT: ${{ steps.rds.outputs.endpoint }}
-          RDS_DATABASE: ${{ vars.RDS_DATABASE }}
-          RDS_USERNAME: ${{ vars.RDS_USERNAME }}
-          RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
           API_GATEWAY_ENDPOINT: ${{ steps.apigw.outputs.endpoint }}
           MERCADOPAGO_ACCESS_TOKEN: ${{ secrets.MERCADOPAGO_ACCESS_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: |
-          "DatabaseSettings__ConnectionString=Host=$env:RDS_ENDPOINT;Port=5432;Database=$env:RDS_DATABASE;Username=$env:RDS_USERNAME;Password=$env:RDS_PASSWORD" | Set-Content kubernetes/k8s/.env
           "MercadoPagoSettings__AccessToken=$env:MERCADOPAGO_ACCESS_TOKEN" | Add-Content kubernetes/k8s/.env
           "MercadoPagoSettings__NotificationUrl=$env:API_GATEWAY_ENDPOINT/billing/api/pagamentos/notificacoes" | Add-Content kubernetes/k8s/.env
           "ResendSettings__ApiKey=$env:RESEND_API_KEY" | Add-Content kubernetes/k8s/.env

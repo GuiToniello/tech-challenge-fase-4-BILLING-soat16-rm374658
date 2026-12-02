@@ -23,7 +23,7 @@ O Billing passa a guardar um **histórico dos eventos de pagamento** de cada OS 
    | PostgreSQL (RDS, banco `oficina_billing`) | Snapshot da OS, orçamento e cobranças (`pagamentos`) | **Fonte da verdade**. Decide o status do pagamento e do orçamento e a publicação do `PagamentoAprovado`, como antes |
    | DynamoDB (tabela `techchallenge-oficina-billing-pagamentos-historico`) | Um item por evento de pagamento | **Histórico complementar e descartável**, só para consulta e auditoria. Nenhuma regra o lê; se faltar um item, nada quebra |
 
-2. **Tabela**, em [DB/infra/dynamodb.tf](../../DB/infra/dynamodb.tf), no mesmo Terraform, state e pipeline do RDS:
+2. **Tabela**, em [DB/infra/dynamodb.tf](../../DB/infra/dynamodb.tf), no `DB/infra` deste repositório (desde a [ADR-030](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-030-Instancia-RDS-Unica-com-Banco-por-Servico.md), ele cria só a tabela e a política):
    - sob demanda (`PAY_PER_REQUEST`), sem capacidade provisionada;
    - chave de partição `OrdemServicoId` (S) e chave de ordenação `OcorridoEm` (S): data e hora UTC em ISO-8601 com milissegundos, mais `#` e 8 caracteres hexadecimais (por exemplo, `2026-11-24T10:00:00.000Z#abcd1234`). A data ordena os eventos, e o sufixo evita colisão entre dois eventos no mesmo milissegundo;
    - TTL no atributo `ExpiraEm` (epoch em segundos, preenchido pela API: data do evento + 180 dias);
@@ -72,7 +72,7 @@ O Billing passa a guardar um **histórico dos eventos de pagamento** de cada OS 
 - ⚠ **O histórico pode ter buracos**: uma falha de gravação perde aquela linha (fica só o log `integracao.falha`), e os itens somem depois de 180 dias. Não serve como registro financeiro, que continua sendo a tabela `pagamentos`.
 - ⚠ **Sem atomicidade entre os dois bancos**: as gravações são separadas. Se o processo cair entre elas, o histórico fica sem o registro.
 - ⚠ **O monitor de erros de integração também alerta para `dynamodb`**: a métrica `oficina.integracao.erros` (filtro `@Integracao:*`, no MANAGEMENT) conta inclusive o Warning do registro ([observabilidade.md](../observabilidade.md)).
-- ⚠ **Mais uma ligação com o MANAGEMENT**: a política fica no usuário IAM criado por ele; se o usuário for recriado, o Bootstrap do Billing precisa rodar de novo. O usuário `terraform` da CI precisa de permissões no DynamoDB e de `iam:PutUserPolicy` (hoje ele é administrador).
+- ⚠ **Mais uma ligação com o MANAGEMENT**: a política fica no usuário IAM criado por ele; se o usuário for recriado, o Bootstrap do Billing precisa rodar de novo. O usuário `terraform` da CI precisa de permissões no DynamoDB, de `iam:GetUser` (o `DB/infra` lê o usuário) e de `iam:PutUserPolicy` (hoje ele é administrador).
 - ⚠ **Mais uma peça local**: o DynamoDB Local roda em memória, e o histórico some quando o container reinicia.
 
 **Alternativas Rejeitadas**:
@@ -83,7 +83,7 @@ O Billing passa a guardar um **histórico dos eventos de pagamento** de cada OS 
 - Um usuário IAM e uma chave só para o DynamoDB:
   - rejeitada porque traria mais um segredo no SSM, no Secret e no pipeline, sem ganho real: a política inline já limita o acesso a `PutItem` e `Query` nesta tabela.
 - Criar a tabela no MANAGEMENT, junto das filas SQS:
-  - rejeitada porque a tabela é só do Billing (um banco por serviço). Ela fica no `DB/infra` deste repositório, ao lado do RDS.
+  - rejeitada porque a tabela é só do Billing (um banco por serviço). Ela fica no `DB/infra` deste repositório (desde a ADR-030, ele cria só a tabela e a política).
 
 **Fora do escopo**: levar a OS, o orçamento ou o pagamento para o NoSQL; PITR (backup contínuo); DynamoDB Streams; métricas e monitores específicos do DynamoDB no Datadog.
 

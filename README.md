@@ -9,7 +9,7 @@ Tech Challenge da Fase 4 do curso SOAT16 da FIAP. Na fase 4, o orçamento saiu d
 O sistema tem cinco repositórios:
 - **BILLING** (este): orçamento (gerar, consultar, enviar por e-mail, aprovar e recusar), pagamentos pelo Mercado Pago e, por evento, a liberação da OS para execução depois do pagamento.
 - [OS-SERVICE](https://github.com/GuiToniello/tech-challenge-fase-4-OS-SERVICE-soat16-rm374658): ciclo de vida da OS (abertura, atualização, status, histórico, acompanhamento e indicadores).
-- [MANAGEMENT](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658): cadastros (clientes, veículos, serviços e insumos), estoque, validação da OS e e-mail de mudança de status. Também cria a rede, o cluster EKS, o API Gateway, o Datadog e as filas SQS que este repositório usa.
+- [MANAGEMENT](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658): cadastros (clientes, veículos, serviços e insumos), estoque, validação da OS e e-mail de mudança de status. Também cria a rede, o cluster EKS, o API Gateway, a instância RDS (com o banco deste serviço), o Datadog e as filas SQS que este repositório usa.
 - [EXECUTION](https://github.com/GuiToniello/tech-challenge-fase-4-EXECUTION-AND-PRODUCTION-soat16-rm374658): Execução e Produção, com banco próprio: a fila de produção da oficina, o diagnóstico e a execução da OS. Não troca eventos com este serviço: o Billing não publica na fila dele, e ele só publica para o OS Service.
 - [LAMBDA](https://github.com/GuiToniello/tech-challenge-fase-4-LAMBDA-soat16-rm374658): autenticação (Lambda authorizer e `POST /auth/token`).
 
@@ -26,7 +26,7 @@ Grupo:
 ├── e2e/                  Collection do Postman (orçamentos e pagamentos) e environment da AWS
 ├── docker-compose.yml    Postgres + ElasticMQ (SQS local) + DynamoDB Local + Billing para rodar localmente
 ├── elasticmq.conf        Filas FIFO do ElasticMQ, as mesmas do SQS na AWS
-├── DB/infra/             Terraform do Amazon RDS PostgreSQL e da tabela DynamoDB do Billing
+├── DB/infra/             Terraform da tabela DynamoDB do Billing e da política IAM dela
 ├── kubernetes/k8s/       Manifests Kubernetes do Billing (Kustomize)
 ├── docs/                 ADR-021, ADR-022, ADR-024 e observabilidade
 └── .github/workflows/    Pipelines (build, testes, imagem, Terraform do banco e deploy no cluster)
@@ -36,7 +36,7 @@ Grupo:
 |---|---|---|
 | [server/](./server/) | Código .NET 10 da `TechChallenge.Oficina.Billing.API` e testes | Seções 2 a 5 deste README |
 | [e2e/](./e2e/) | Collection do Postman e environment da AWS | Seção 8 |
-| [DB/infra/](./DB/infra/) | Amazon RDS PostgreSQL, tabela DynamoDB do histórico de pagamentos e a política IAM dela (state `techchallenge-oficina/fase-4/billing-database.tfstate`) | Seção 6 |
+| [DB/infra/](./DB/infra/) | Tabela DynamoDB do histórico de pagamentos e a política IAM dela (state `techchallenge-oficina/fase-4/billing-database.tfstate`). O banco PostgreSQL fica na instância RDS do MANAGEMENT | Seção 6 |
 | [kubernetes/k8s/](./kubernetes/k8s/) | Namespace, ConfigMap, Secret, Deployment, Service e HPA do `billing-api` | Seção 6 |
 | [docs/](./docs/) | [ADR-021](./docs/adr/ADR-021-Billing-Service-Orcamento-e-Pagamentos-com-Banco-Proprio.md), [ADR-022](./docs/adr/ADR-022-Pagamentos-com-Mercado-Pago.md), [ADR-024](./docs/adr/ADR-024-Historico-de-Pagamentos-no-DynamoDB.md) e o [contrato de observabilidade](./docs/observabilidade.md) deste serviço | Seção 9 |
 | [.github/workflows/](./.github/workflows/) | Bootstrap, Deploy, Destroy e K8s Apply | [.github/workflows/README.md](./.github/workflows/README.md) |
@@ -304,16 +304,16 @@ A cobertura e a análise de qualidade ficam no [SonarQube Cloud](https://sonarcl
 
 ## 6. Infraestrutura
 
-Este repositório cria só os bancos (o RDS e a tabela DynamoDB do histórico) e os manifests do Billing. O resto vem do MANAGEMENT, que precisa estar de pé antes.
+Este repositório cria só a tabela DynamoDB do histórico (com a política IAM dela) e os manifests do Billing. O resto vem do MANAGEMENT, que precisa estar de pé antes, inclusive o banco PostgreSQL: desde a [ADR-030](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-030-Instancia-RDS-Unica-com-Banco-por-Servico.md), os quatro serviços usam uma instância RDS só, criada por ele, cada um com o próprio banco e o próprio usuário.
 
 | Parte | Onde | O que é |
 |---|---|---|
 | Aplicação | [server/](./server/) | Código .NET, testes e imagem Docker, publicada no ECR `techchallenge-oficina-billing` |
-| Banco | [DB/infra/](./DB/infra/) | RDS PostgreSQL `techchallenge-oficina-billing-postgres`: banco `oficina_billing`, usuário `sa`, porta `5432`, `db.t3.micro` com 20 GiB `gp3` criptografado, single-AZ, sem backup e sem proteção contra exclusão (ambiente descartável). Subnet group `techchallenge-oficina-billing-rds-subnets` e SG `techchallenge-oficina-billing-rds-sg`, com entrada na `5432` só a partir do SG dos nodes do EKS. As tabelas (`ordens_servico_referencias`, `orcamentos`, `pagamentos` e as de serviços) são criadas pelas migrations da API, no startup |
+| Banco | [DB/infra do MANAGEMENT](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/tree/main/DB/infra) | Banco `oficina_billing` na instância RDS única `techchallenge-oficina-postgres` (PostgreSQL 17, `db.t3.micro`, single-AZ, subnets privadas), criada pelo MANAGEMENT. O dono do banco é o usuário Postgres `billing`, só com `LOGIN` e sem acesso aos bancos dos outros serviços (o acesso de `PUBLIC` é revogado). A connection string, com pool de 5 conexões por pod (`Maximum Pool Size=5`), vem do SSM (seção 6.1). As tabelas (`ordens_servico_referencias`, `orcamentos`, `pagamentos` e as de serviços) são criadas pelas migrations da API, no startup |
 | Histórico de pagamentos | [DB/infra/](./DB/infra/) | Tabela DynamoDB `techchallenge-oficina-billing-pagamentos-historico` ([dynamodb.tf](./DB/infra/dynamodb.tf)): sob demanda (`PAY_PER_REQUEST`), chave `OrdemServicoId` + `OcorridoEm`, TTL em `ExpiraEm` (180 dias), sem PITR, sem streams e sem proteção contra exclusão. A política inline `dynamodb-historico-pagamentos` ([iam.tf](./DB/infra/iam.tf)), só com `dynamodb:PutItem` e `dynamodb:Query` na tabela, vai para o usuário IAM do Billing criado pelo MANAGEMENT (seção 6.1) |
 | Manifests | [kubernetes/k8s/](./kubernetes/k8s/) | Namespace `billing`; ConfigMap `billing-api-config` (ambiente, nível de log, filas SQS, tabela do DynamoDB e `AWS_REGION`); Secret `billing-api-secrets` (connection string, chave do usuário IAM do Billing, que serve ao SQS e ao DynamoDB, token e URL de notificação do Mercado Pago e chave do Resend, gerado pelo pipeline); Deployment `billing-api` (1 réplica inicial, 100m/128Mi de requests, 500m/512Mi de limits, probes em `/health` e labels do Datadog); Service `NodePort` 30082; HPA de 1 a 2 pods (CPU 30% e memória 150%) |
 
-O `DB/infra` encontra a rede do MANAGEMENT pelo cluster EKS e por nome, sem ler o state dele: a VPC vem do cluster, as subnets privadas pela tag `Name = techchallenge-oficina-private-*`, e o SG dos nodes pelo nome.
+O `DB/infra` não lê o state do MANAGEMENT: encontra o usuário IAM do Billing pelo nome (`techchallenge-oficina-billing-sqs`, data source `aws_iam_user`). Sem o MANAGEMENT de pé, o plan falha nessa leitura, antes de criar a tabela.
 
 ```mermaid
 flowchart LR
@@ -327,10 +327,10 @@ flowchart LR
     EKS[Amazon EKS\nnamespace billing]
     GW[API Gateway\nrota /billing, webhook e NodePort 30082]
     SQS[Filas SQS FIFO\nusuario IAM do Billing e chave no SSM]
+    RDS[(RDS techchallenge-oficina-postgres\nbanco oficina_billing)]
   end
 
   Image -->|push :latest| ECR[Amazon ECR\ncriado manualmente]
-  DBTF --> RDS[(RDS do Billing\noficina_billing)]
   DBTF --> DDB[(DynamoDB\nhistorico de pagamentos)]
   DBTF -->|politica do DynamoDB| SQS
   Manifests -->|kubectl apply -k| EKS
@@ -348,14 +348,14 @@ flowchart LR
 
 | Item | Valor | Uso aqui |
 |---|---|---|
-| Cluster EKS | `techchallenge-oficina-eks` | Variable `EKS_CLUSTER_NAME`; o `DB/infra` lê a VPC do cluster |
-| Rede | Subnets `techchallenge-oficina-private-*` e SG `techchallenge-oficina-nodes-sg` | Subnet group e regra de entrada do RDS |
+| Cluster EKS | `techchallenge-oficina-eks` | Variable `EKS_CLUSTER_NAME` (kubeconfig do `_k8s-apply.yml` e do Destroy) |
+| Banco PostgreSQL | Instância RDS `techchallenge-oficina-postgres`, banco `oficina_billing`, usuário `billing` e parâmetro SSM `/techchallenge-oficina/rds/billing/connection-string` (SecureString, [ADR-030](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-030-Instancia-RDS-Unica-com-Banco-por-Servico.md)) | O `_k8s-apply.yml` lê só esse parâmetro, mascara o valor e o grava no Secret como `DatabaseSettings__ConnectionString`. Se o MANAGEMENT recriar a senha do banco, rode o K8s Apply deste repo |
 | Rotas e NodePort | `ANY /billing/{proxy+}` (com o authorizer), `GET /billing/health` e `POST /billing/api/pagamentos/notificacoes` (públicas), NodePort `30082` e target group `techchallenge-oficina-billing` | `nodePort: 30082` no [service.yml](./kubernetes/k8s/features/billing-api/service.yml) |
 | API Gateway | API `techchallenge-oficina-api`, cujo endpoint muda a cada recriação | O `_k8s-apply.yml` a encontra pelo nome e monta a URL de notificação do Mercado Pago |
 | Filas SQS | Consome `techchallenge-oficina-billing.fifo` e publica em `techchallenge-oficina-os-service.fifo` e `techchallenge-oficina-management.fifo` | ConfigMap (`SqsSettings__FilaConsumo`, `SqsSettings__FilasPublicacao__0` e `__1`) |
-| Usuário IAM e chave do Billing | Usuário `techchallenge-oficina-billing-sqs` e parâmetros SSM `/techchallenge-oficina/sqs/billing/access-key-id` e `/secret-access-key` | O `_k8s-apply.yml` grava a chave no Secret como `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY`; ela serve às filas (política `sqs`, do MANAGEMENT) e à tabela do histórico (política `dynamodb-historico-pagamentos`, que o `DB/infra` daqui anexa ao usuário). Se o MANAGEMENT recriar o usuário, a política some junto: rode o Bootstrap deste repo |
+| Usuário IAM e chave do Billing | Usuário `techchallenge-oficina-billing-sqs` e parâmetros SSM `/techchallenge-oficina/sqs/billing/access-key-id` e `/secret-access-key` | O `_k8s-apply.yml` grava a chave no Secret como `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY`; ela serve às filas (política `sqs`, do MANAGEMENT) e à tabela do histórico (política `dynamodb-historico-pagamentos`, que o `DB/infra` daqui anexa ao usuário, lido por data source). Se o MANAGEMENT recriar o usuário, a política some junto: rode o Bootstrap deste repo |
 | Datadog | APM no namespace `billing`, `http_check` em `billing-api.billing.svc.cluster.local/health/ready` e synthetic `GET /billing/health` | Labels `tags.datadoghq.com/service: billing-api` e `tags.datadoghq.com/env: study` no Deployment |
-| Destroy | O Destroy do MANAGEMENT (job `billing-check`) falha se o RDS `techchallenge-oficina-billing-postgres` ou o SG `techchallenge-oficina-billing-rds-sg` ainda existirem | Rode o Destroy deste repo antes |
+| Destroy | O Destroy do MANAGEMENT apaga a instância RDS (com o banco `oficina_billing`) e o usuário IAM do Billing, onde está a política da tabela DynamoDB | Rode o Destroy deste repo antes: o `DB/infra` daqui precisa ler o usuário. O Destroy deste repo não apaga o banco |
 
 Os detalhes do lado do MANAGEMENT estão no [SQS/README.md](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/SQS/README.md) e no [kubernetes/infra/ESTRUTURA.md](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/kubernetes/infra/ESTRUTURA.md).
 
@@ -367,12 +367,12 @@ Crie uma vez, em `us-east-1`, o repositório privado `techchallenge-oficina-bill
 
 O CI/CD usa GitHub Actions, no mesmo padrão do MANAGEMENT e do OS-SERVICE. Os detalhes estão em [.github/workflows/README.md](./.github/workflows/README.md).
 
-- **Bootstrap** (manual): testes → RDS, tabela DynamoDB e política IAM (`DB/infra`) → build e push da imagem → `kubectl apply` com restart.
+- **Bootstrap** (manual): testes → tabela DynamoDB e política IAM (`DB/infra`) → build e push da imagem → `kubectl apply` com restart.
 - **Deploy**:
   - **Pull Request para a `main`:** build e testes, validação offline do Terraform (`DB/infra`) e do Kustomize, mais o `plan` informativo do banco.
-  - **Push na `main`:** aplica só o que mudou, na ordem: `DB/infra` (RDS, tabela DynamoDB e política IAM) → imagem → manifests (com restart).
-- **Destroy** (manual, com `confirm=destroy` e aprovação no environment `destroy`): apaga o namespace `billing`, se o cluster existir, e depois o `DB/infra` (RDS, tabela DynamoDB e política IAM).
-- **K8s Apply** (manual): reaplica os manifests e reinicia a API. Use depois de trocar `MERCADOPAGO_ACCESS_TOKEN` ou `RESEND_API_KEY`, depois que o MANAGEMENT recriar a chave do usuário IAM do Billing ou o API Gateway (a URL de notificação muda), ou ao ligar e desligar o Datadog. Se o MANAGEMENT recriar o próprio usuário IAM do Billing, use o Bootstrap: a política do DynamoDB precisa ser aplicada de novo no usuário novo.
+  - **Push na `main`:** aplica só o que mudou, na ordem: `DB/infra` (tabela DynamoDB e política IAM) → imagem → manifests (com restart).
+- **Destroy** (manual, com `confirm=destroy` e aprovação no environment `destroy`): apaga o namespace `billing`, se o cluster existir, e depois o `DB/infra` (tabela DynamoDB e política IAM). O banco `oficina_billing` não é apagado: ele fica na instância RDS do MANAGEMENT até o Destroy do MANAGEMENT.
+- **K8s Apply** (manual): reaplica os manifests e reinicia a API. Use depois de trocar `MERCADOPAGO_ACCESS_TOKEN` ou `RESEND_API_KEY`, depois que o MANAGEMENT recriar a chave do usuário IAM do Billing, a senha do banco do Billing (a connection string vem do SSM) ou o API Gateway (a URL de notificação muda), ou ao ligar e desligar o Datadog. Se o MANAGEMENT recriar o próprio usuário IAM do Billing, use o Bootstrap: a política do DynamoDB precisa ser aplicada de novo no usuário novo.
 
 **Ordem entre os repositórios:**
 - **Para subir:** Bootstrap do MANAGEMENT → Bootstrap deste repositório, a qualquer momento (ele não depende do OS-SERVICE nem do EXECUTION, que sobem nesta ordem: OS-SERVICE → EXECUTION) → Deploy do LAMBDA.
@@ -380,15 +380,16 @@ O CI/CD usa GitHub Actions, no mesmo padrão do MANAGEMENT e do OS-SERVICE. Os d
 
 ### 7.1 Configuração no GitHub e na AWS
 
-Feita uma vez, à mão (detalhes no [README das pipelines](./.github/workflows/README.md#secrets-e-variables)). A rede, o EKS, o API Gateway (com a rota do webhook), as filas SQS, o usuário IAM do Billing com a chave no SSM e o Datadog vêm do Bootstrap do MANAGEMENT. O DynamoDB não tem secret nem variable: a tabela vem do `DB/infra`, e a chave é a mesma do SQS.
+Feita uma vez, à mão (detalhes no [README das pipelines](./.github/workflows/README.md#secrets-e-variables)). A rede, o EKS, o API Gateway (com a rota do webhook), a instância RDS com o banco e o usuário do Billing (connection string no SSM), as filas SQS, o usuário IAM do Billing com a chave no SSM e o Datadog vêm do Bootstrap do MANAGEMENT. O banco e o DynamoDB não têm secret nem variable: a connection string vem do SSM, a tabela vem do `DB/infra`, e a chave é a mesma do SQS.
 - **AWS:** o repositório ECR `techchallenge-oficina-billing` (seção 6.2).
-- **Secrets:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (o mesmo usuário IAM `terraform` do MANAGEMENT, que também precisa de permissões no DynamoDB e de `iam:PutUserPolicy`; hoje ele é administrador) e `RDS_PASSWORD` (senha do RDS do Billing).
+- **Secrets:** `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` (o mesmo usuário IAM `terraform` do MANAGEMENT, que também precisa de permissões no DynamoDB, de `iam:GetUser` e de `iam:PutUserPolicy`; hoje ele é administrador).
 - **Secrets opcionais:** `MERCADOPAGO_ACCESS_TOKEN` (sem ele, modo simulado; seção 3) e `RESEND_API_KEY` (sem ela, o envio do orçamento por e-mail responde 400).
-- **Variables:** `AWS_REGION` (`us-east-1`), `ECR_REGISTRY` (`903936907231.dkr.ecr.us-east-1.amazonaws.com`), `EKS_CLUSTER_NAME` (`techchallenge-oficina-eks`), `RDS_INSTANCE_IDENTIFIER` (`techchallenge-oficina-billing-postgres`), `RDS_DATABASE` (`oficina_billing`) e `RDS_USERNAME` (`sa`).
+- **Variables:** `AWS_REGION` (`us-east-1`), `ECR_REGISTRY` (`903936907231.dkr.ecr.us-east-1.amazonaws.com`) e `EKS_CLUSTER_NAME` (`techchallenge-oficina-eks`).
+- **Não são mais usados** (desde a ADR-030): o secret `RDS_PASSWORD` e as variables `RDS_INSTANCE_IDENTIFIER`, `RDS_DATABASE` e `RDS_USERNAME`. Podem ser apagados das configurações do repositório.
 - **Environment `destroy`**, com *Required reviewers* e *Deployment branches* restrito a `main`.
 - **Ruleset da `main`**, com Pull Request e os checks obrigatórios `build-test / build-test`, `validate-db / terraform` e `validate-k8s / kubectl`.
 
-**Atenção ao primeiro push na `main`:** todos os arquivos entram como alterados, e o Deploy tenta aplicar tudo, **criando o RDS do Billing (custo)** se os secrets da AWS já estiverem configurados. Se ainda não quiser subir nada, faça o primeiro push antes de configurar os secrets: os applies falham na credencial e não criam nada. Quando quiser subir, configure tudo e rode o Bootstrap, depois do Bootstrap do MANAGEMENT.
+**Atenção ao primeiro push na `main`:** todos os arquivos entram como alterados, e o Deploy tenta aplicar tudo se os secrets da AWS já estiverem configurados. Este repositório não tem RDS próprio (o banco fica na instância do MANAGEMENT, ADR-030): o `DB/infra` cria só a tabela DynamoDB, sob demanda e sem custo fixo, e, com o MANAGEMENT desligado, falha no plan, sem criar nada. Se ainda não quiser subir nada, faça o primeiro push antes de configurar os secrets: os applies falham na credencial e não criam nada. Quando quiser subir, configure tudo e rode o Bootstrap, depois do Bootstrap do MANAGEMENT.
 
 ## 8. Testes E2E (Postman)
 
@@ -414,7 +415,7 @@ As demais ficam no MANAGEMENT (índice em [docs/adr/INDICE.md](https://github.co
 
 - Código: [ADR-001 Clean Architecture](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-001-Clean-Architecture.md), [ADR-002 DDD e entidades ricas](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-002-DDD-e-Entidades-Ricas.md), [ADR-004 Gateways](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-004-Gateways-e-Persistencia.md), [ADR-005 Commands/Queries/ViewModels](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-005-Separacao-Commands-Queries-ViewModels.md), [ADR-006 AutoMapper](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-006-AutoMapper-nos-UseCases.md), [ADR-007 EF Core com PostgreSQL](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-007-EFCore-com-PostgreSQL.md), [ADR-008 Swagger](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-008-Swagger-para-API.md), [ADR-009 Migrações no startup](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-009-Migracoes-Automaticas-no-Startup.md) e [ADR-013 Erros em duas camadas](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-013-Estrategia-de-Tratamento-de-Erros-em-Duas-Camadas.md).
 - Negócio: [ADR-011 E-mail](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-011-Envio-de-Email-de-Orcamento.md) (o padrão de porta e adapter usado aqui no e-mail e no pagamento) e [ADR-012 Estoque](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-012-Controle-de-Estoque-de-Insumos.md).
-- Plataforma e serviços: [ADR-014 Observabilidade com Datadog](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-014-Observabilidade-com-Datadog.md), [ADR-015 Comunicação síncrona via API Gateway](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-015-Comunicacao-Sincrona-via-API-Gateway.md), [ADR-016 HPA](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-016-Escalabilidade-com-HPA.md), [ADR-017 PostgreSQL no RDS](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-017-PostgreSQL-no-Amazon-RDS-e-Modelo-de-Dados.md), [ADR-019 OS Service](https://github.com/GuiToniello/tech-challenge-fase-4-OS-SERVICE-soat16-rm374658/blob/main/docs/adr/ADR-019-OS-Service-Microsservico-com-Banco-Proprio.md) (repo OS-SERVICE), [ADR-023 Execução e Produção](https://github.com/GuiToniello/tech-challenge-fase-4-EXECUTION-AND-PRODUCTION-soat16-rm374658/blob/main/docs/adr/ADR-023-Execucao-e-Producao-Fila-de-Execucao-e-Status-por-Eventos.md) (repo EXECUTION) e [ADR-020 Eventos com SQS e saga coreografada](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-020-Eventos-com-SQS-e-Saga-Coreografada.md).
+- Plataforma e serviços: [ADR-014 Observabilidade com Datadog](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-014-Observabilidade-com-Datadog.md), [ADR-015 Comunicação síncrona via API Gateway](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-015-Comunicacao-Sincrona-via-API-Gateway.md), [ADR-016 HPA](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-016-Escalabilidade-com-HPA.md), [ADR-017 PostgreSQL no RDS](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-017-PostgreSQL-no-Amazon-RDS-e-Modelo-de-Dados.md), [ADR-030 Instância RDS única com banco por serviço](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-030-Instancia-RDS-Unica-com-Banco-por-Servico.md), [ADR-019 OS Service](https://github.com/GuiToniello/tech-challenge-fase-4-OS-SERVICE-soat16-rm374658/blob/main/docs/adr/ADR-019-OS-Service-Microsservico-com-Banco-Proprio.md) (repo OS-SERVICE), [ADR-023 Execução e Produção](https://github.com/GuiToniello/tech-challenge-fase-4-EXECUTION-AND-PRODUCTION-soat16-rm374658/blob/main/docs/adr/ADR-023-Execucao-e-Producao-Fila-de-Execucao-e-Status-por-Eventos.md) (repo EXECUTION) e [ADR-020 Eventos com SQS e saga coreografada](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-020-Eventos-com-SQS-e-Saga-Coreografada.md).
 - NoSQL no mesmo padrão da ADR-024, com tabela e política próprias: [ADR-025 Linha do tempo da produção no DynamoDB](https://github.com/GuiToniello/tech-challenge-fase-4-EXECUTION-AND-PRODUCTION-soat16-rm374658/blob/main/docs/adr/ADR-025-Linha-do-Tempo-da-Producao-no-DynamoDB.md) (repo EXECUTION), [ADR-026 Histórico da saga no DynamoDB](https://github.com/GuiToniello/tech-challenge-fase-4-OS-SERVICE-soat16-rm374658/blob/main/docs/adr/ADR-026-Historico-da-Saga-no-DynamoDB.md) (repo OS-SERVICE) e [ADR-027 Histórico de movimentações de estoque no DynamoDB](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-027-Historico-de-Movimentacoes-de-Estoque-no-DynamoDB.md) (repo MANAGEMENT).
 - Saga (repo MANAGEMENT): [ADR-028 Saga coreografada em vez de orquestrada](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-028-Saga-Coreografada-em-vez-de-Orquestrada.md) e a [documentação da saga](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/saga/visao-geral-saga.md).
 - Testes (repo MANAGEMENT): [ADR-029 Testes BDD com Reqnroll](https://github.com/GuiToniello/tech-challenge-fase-4-MANAGEMENT-soat16-rm374658/blob/main/docs/adr/ADR-029-Testes-BDD-com-Reqnroll.md), o padrão dos cenários BDD dos quatro serviços.

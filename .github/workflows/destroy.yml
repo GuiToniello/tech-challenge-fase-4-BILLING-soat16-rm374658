@@ -1,16 +1,17 @@
 name: Destroy
-# Destrutivo: exige confirmação por input e aprovação no Environment "destroy". Os dados do RDS do Billing e o
-# histórico de pagamentos na tabela DynamoDB são perdidos.
-# Rode antes do Destroy do repo MANAGEMENT: o RDS daqui usa as subnets privadas e o SG dos nodes criados por ele,
-# o DB/infra encontra a VPC pelo cluster EKS, e a política da tabela DynamoDB está no usuário IAM do Billing criado por ele.
+# Destrutivo: exige confirmação por input e aprovação no Environment "destroy". O histórico de pagamentos na
+# tabela DynamoDB é perdido. O banco oficina_billing (orçamentos e pagamentos) não é apagado aqui: ele fica na
+# instância RDS do repo MANAGEMENT (ADR-030) até o Destroy da MANAGEMENT.
+# Rode antes do Destroy do repo MANAGEMENT: o DB/infra lê o usuário IAM do Billing criado por ele, onde está a
+# política da tabela DynamoDB.
 # Ordem entre os repos: LAMBDA, este, OS-SERVICE e EXECUTION (em qualquer ordem) → MANAGEMENT.
-# Ordem: namespace billing no EKS (se o cluster existir) → RDS, tabela DynamoDB e política IAM (DB/infra).
+# Ordem: namespace billing no EKS (se o cluster existir) → tabela DynamoDB e política IAM (DB/infra).
 
 on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: 'Digite "destroy" para confirmar a remoção do namespace billing no EKS, do RDS e da tabela DynamoDB do Billing'
+        description: 'Digite "destroy" para confirmar a remoção do namespace billing no EKS e da tabela DynamoDB do Billing'
         required: true
         type: string
 
@@ -34,7 +35,7 @@ jobs:
     steps:
       - run: echo "Destroy aprovado"
 
-  # Tira a API do ar antes do RDS. Sem o cluster (Destroy da MANAGEMENT já rodou), não há o que remover
+  # Tira a API do ar antes do DB/infra. Sem o cluster (Destroy da MANAGEMENT já rodou), não há o que remover
   k8s-delete:
     needs: gate
     runs-on: ubuntu-latest

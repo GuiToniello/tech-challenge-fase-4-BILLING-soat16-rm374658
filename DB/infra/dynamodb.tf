@@ -1,7 +1,8 @@
-# Historico de pagamentos do Billing em NoSQL (DynamoDB), complementar ao RDS.
-# O PostgreSQL (rds.tf) continua sendo a fonte da verdade: a API grava aqui em best-effort, e uma
-# falha no DynamoDB nao quebra o fluxo de pagamento. Os itens sao descartaveis e expiram pelo TTL
-# (ExpiraEm, epoch em segundos preenchido pela API, 180 dias apos o evento).
+# Historico de pagamentos do Billing em NoSQL (DynamoDB), complementar ao PostgreSQL.
+# O PostgreSQL (banco oficina_billing, na instancia RDS unica da MANAGEMENT: ADR-030) continua sendo
+# a fonte da verdade: a API grava aqui em best-effort, e uma falha no DynamoDB nao quebra o fluxo de
+# pagamento. Os itens sao descartaveis e expiram pelo TTL (ExpiraEm, epoch em segundos preenchido
+# pela API, 180 dias apos o evento).
 # Chave: OrdemServicoId (particao) + OcorridoEm (ordenacao, data/hora em texto), para consultar o
 # historico de uma OS em ordem cronologica.
 # Sob demanda, sem PITR e sem streams; deletion_protection desligado para o Destroy funcionar.
